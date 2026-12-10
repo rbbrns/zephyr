@@ -8,11 +8,13 @@
 #ifndef ZEPHYR_DRIVERS_CRYPTO_CRYPTO_RTS5912_PRIV_H_
 #define ZEPHYR_DRIVERS_CRYPTO_CRYPTO_RTS5912_PRIV_H_
 
+#include <zephyr/toolchain.h>
+
 struct rts5912_sha256_context {
 	uint32_t total[2];
 	uint32_t state[8];
 	uint8_t buffer[64];
-	uint8_t sha2_data_in_sram[1024];
+	uint8_t sha2_data_in_sram[1024] __aligned(8);
 	struct k_mutex crypto_rts5912_in_use;
 	bool in_use;
 	bool is224;

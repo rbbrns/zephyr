@@ -13,6 +13,7 @@
 #include <zephyr/init.h>
 #include <zephyr/crypto/crypto.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(sha256_hw_rtk, CONFIG_CRYPTO_LOG_LEVEL);
@@ -75,16 +76,21 @@ static int rts5912_sha256_process(const struct device *dev, const uint8_t *input
 	volatile struct sha2dma_type *sha2dma_regs =
 		(volatile struct sha2dma_type *)cfg->cfg_sha2dma_regs;
 	struct rts5912_sha256_context *rts5912_sha256_ctx = dev->data;
-	uint32_t idx = 0;
+	const size_t max_blocks = MIN((size_t)RTS5912_SHA2DMA_MAXIMUM_BLOCK_NUM,
+				      sizeof(rts5912_sha256_ctx->sha2_data_in_sram) >>
+					      RTS5912_SHA2DMA_BLOCK_SHIFT);
+	size_t offset = 0;
 
-	for (; blk_size > 0; blk_size -= RTS5912_SHA2DMA_MAXIMUM_BLOCK_NUM) {
-		sha2dma_regs->sar = (uint32_t)(&(input[idx]));
-		if (blk_size <= RTS5912_SHA2DMA_MAXIMUM_BLOCK_NUM) {
-			sha2dma_regs->ctrl_high = blk_size << RTS5912_SHA2DMA_8Byte_SHIFT;
-		} else {
-			sha2dma_regs->ctrl_high = RTS5912_SHA2DMA_MAXIMUM_BLOCK_NUM
-						  << RTS5912_SHA2DMA_8Byte_SHIFT;
-		}
+	while (blk_size > 0) {
+		size_t chunk_blks = MIN(blk_size, max_blocks);
+		size_t chunk_bytes = chunk_blks << RTS5912_SHA2DMA_BLOCK_SHIFT;
+
+		k_mutex_lock(&(rts5912_sha256_ctx->crypto_rts5912_in_use), K_FOREVER);
+		memcpy(rts5912_sha256_ctx->sha2_data_in_sram, &input[offset], chunk_bytes);
+		k_mutex_unlock(&(rts5912_sha256_ctx->crypto_rts5912_in_use));
+
+		sha2dma_regs->sar = (uint32_t)(uintptr_t)rts5912_sha256_ctx->sha2_data_in_sram;
+		sha2dma_regs->ctrl_high = chunk_blks << RTS5912_SHA2DMA_8Byte_SHIFT;
 		sha2dma_regs->channel_enable = SHA2DMA_CHEN_EN_Msk | SHA2DMA_CHEN_WRITE_EN_Msk;
 
 		uint32_t _wf_cycle_count =
@@ -109,11 +115,8 @@ static int rts5912_sha256_process(const struct device *dev, const uint8_t *input
 		}
 
 		sha2dma_regs->clear_transfer = SHA2DMA_INTCLR_CLRTFR_Msk;
-		idx += RTS5912_SHA2DMA_MAXIMUM_BLOCK_NUM << RTS5912_SHA2DMA_BLOCK_SHIFT;
-
-		if (blk_size <= RTS5912_SHA2DMA_MAXIMUM_BLOCK_NUM) {
-			break;
-		}
+		offset += chunk_bytes;
+		blk_size -= chunk_blks;
 	}
 	k_mutex_lock(&(rts5912_sha256_ctx->crypto_rts5912_in_use), K_FOREVER);
 	for (uint32_t i = 0; i < 8; i++) {
@@ -224,19 +227,24 @@ static int rts5912_sha256_finish(const struct device *dev, uint8_t *output)
 
 static int rts5912_sha256_handler(struct hash_ctx *ctx, struct hash_pkt *pkt, bool finish)
 {
-	struct rts5912_sha256_context *rts5912_sha256_ctx =
-		(struct rts5912_sha256_context *)(ctx->device)->data;
 	int ret_val = 0;
 
-	k_mutex_lock(&(rts5912_sha256_ctx->crypto_rts5912_in_use), K_FOREVER);
-	memcpy(rts5912_sha256_ctx->sha2_data_in_sram, pkt->in_buf, pkt->in_len);
-	k_mutex_unlock(&(rts5912_sha256_ctx->crypto_rts5912_in_use));
-	ret_val = rts5912_sha256_update(ctx->device, rts5912_sha256_ctx->sha2_data_in_sram,
-					pkt->in_len);
+	if (pkt->in_len > 0) {
+		if (pkt->in_buf == NULL) {
+			return -EINVAL;
+		}
 
-	if (ret_val) {
-		return ret_val;
-	} else if (finish) {
+		ret_val = rts5912_sha256_update(ctx->device, pkt->in_buf, pkt->in_len);
+		if (ret_val != 0) {
+			return ret_val;
+		}
+	}
+
+	if (finish) {
+		if (pkt->out_buf == NULL) {
+			return -EINVAL;
+		}
+
 		ret_val = rts5912_sha256_finish(ctx->device, pkt->out_buf);
 	}
 
