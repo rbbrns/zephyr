@@ -31,6 +31,19 @@
 #define TICK_MARGIN		1
 #endif
 
+#if defined(CONFIG_NPCX_ITIM_TIMER)
+/*
+ * The NPCX ITIM driver measures elapsed time with ITIM64 (APB2) and schedules
+ * wakeups with ITIM32 (LFCLK). Per the NPCX specification, APB2 frequency
+ * accuracy relative to LFCLK can deviate by up to +/-1% (+/-10 ms over a 1 s
+ * sleep), so add 1% to the sleep duration margin while keeping TICK_MARGIN
+ * strict for k_wakeup() checks.
+ */
+#define SLEEP_MARGIN		(TICK_MARGIN + DIV_ROUND_UP(ONE_SECOND_ALIGNED, 100U))
+#else
+#define SLEEP_MARGIN		TICK_MARGIN
+#endif
+
 static struct k_sem test_thread_sem;
 static struct k_sem helper_thread_sem;
 static struct k_sem task_sem;
@@ -80,7 +93,7 @@ static int sleep_time_valid(uint32_t start, uint32_t end, uint32_t dur)
 {
 	uint32_t dt = end - start;
 
-	return dt >= dur && dt <= (dur + TICK_MARGIN);
+	return dt >= dur && dt <= (dur + SLEEP_MARGIN);
 }
 
 static void test_thread(void *p1, void *p2, void *p3)

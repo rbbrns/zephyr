@@ -3,18 +3,10 @@ tests:
     tags:
       - kernel
       - sleep
-    platform_exclude:
-      - npcx4m8f_evb
-      - npcx7m6fb_evb
-      - npcx9m6f_evb
   kernel.common.timing.timeout_32bit:
     tags:
       - kernel
       - sleep
-    platform_exclude:
-      - npcx4m8f_evb
-      - npcx7m6fb_evb
-      - npcx9m6f_evb
     extra_configs:
       - CONFIG_TIMEOUT_64BIT=n
   kernel.common.timing.minimallibc:
@@ -23,9 +15,5 @@ tests:
       - kernel
       - sleep
       - libc
-    platform_exclude:
-      - npcx4m8f_evb
-      - npcx7m6fb_evb
-      - npcx9m6f_evb
     extra_configs:
       - CONFIG_MINIMAL_LIBC=y
